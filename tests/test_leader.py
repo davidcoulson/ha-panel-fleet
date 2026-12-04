@@ -185,6 +185,8 @@ async def test_import_keeps_syncable_definitions_and_real_secrets(rig):
     # An untouched secret field keeps the secret; a typed one replaces it.
     assert leader.patch_settings({"ha.token": ""})["ok"]
     assert leader.store["values"]["ha.token"] == SECRET_VALUES["ha.token"]
+    assert leader.patch_settings({"ha.token": "__set__"})["ok"]
+    assert leader.store["values"]["ha.token"] == SECRET_VALUES["ha.token"]
     assert leader.patch_settings({"ha.token": "new"})["ok"]
     assert leader.store["values"]["ha.token"] == "new"
     bad = leader.patch_settings({"browser.zoom": 900, "kiosk.enabled": "yes",
@@ -274,3 +276,16 @@ async def test_each_panel_is_given_the_leader_address_it_reaches(rig, monkeypatc
     me = next(d for d in panel.rosters[-1]["devices"] if d["id"] == leader.id)
     assert me["address"] == "10.2.4.6"
     assert leader.roster("10.2.3.6") != leader.roster("10.2.4.6")
+
+
+async def test_a_profile_from_before_the_voice_keys_keeps_sending_them(rig, tmp_path):
+    _, leader, _ = rig
+    old = {**ks.default_profile(), "categories": ["Voice Satellite"]}
+    (tmp_path / "profiles.json").write_text(json.dumps([old]))
+    leader._load()
+    assert "voice.realtime_openai_api_key" in leader.profiles[0]["credentials"]
+    # Saved once, the switches are the profile's own: off stays off.
+    leader.profiles[0]["credentials"] = []
+    leader._save_profiles()
+    leader._load()
+    assert leader.profiles[0]["credentials"] == []

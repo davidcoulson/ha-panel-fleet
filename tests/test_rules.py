@@ -174,3 +174,35 @@ def test_build_key_tells_fork_builds_of_one_release_apart():
     a, b = "2026.10.4-djc-2026.10.02.2", "2026.10.4-djc-2026.10.02.3"
     assert not ks.is_newer(b, a)  # the first three numbers match
     assert ks.build_key(b) > ks.build_key(a)
+
+
+VOICE_DEFS = [
+    {"key": "voice.enabled", "category": "Voice Satellite", "default": False},
+    {"key": "voice.realtime_openai_api_key", "category": "Voice Satellite", "default": "",
+     "secret": True},
+    {"key": "voice.realtime_openai_model", "category": "Voice Satellite", "default": ""},
+    {"key": "voice.wake_words", "category": "Voice Satellite", "default": "", "perDevice": True},
+    {"key": "voice.timer_pills", "category": "Timers", "default": True},
+    {"key": "led.voice.enabled", "category": "LED Control", "default": True},
+    {"key": "kiosk.allowed_apps", "category": "Kiosk", "default": ""},
+]
+
+
+def test_voice_settings_travel_and_the_mask_never_does():
+    profile = {**ks.default_profile(),
+               "categories": ["Voice Satellite", "Timers", "LED Control", "Kiosk"]}
+    values = {"voice.enabled": True, "voice.realtime_openai_api_key": "sk-real",
+              "voice.realtime_openai_model": "gpt-realtime-2.1", "voice.wake_words": "[]"}
+    assert all(ks.is_syncable_definition(d) for d in VOICE_DEFS if not d.get("perDevice"))
+    # The key is a credential now: off until the profile includes it. The
+    # kiosk's apps follow launcher.apps, which the default excludes.
+    assert ks.profile_settings(VOICE_DEFS, values, profile) == {
+        "voice.enabled": True, "voice.realtime_openai_model": "gpt-realtime-2.1",
+        "voice.timer_pills": True, "led.voice.enabled": True}
+    profile["credentials"] = ["voice.realtime_openai_api_key"]
+    profile["excluded"] = []
+    sent = ks.profile_settings(VOICE_DEFS, values, profile)
+    assert sent["voice.realtime_openai_api_key"] == "sk-real" and "kiosk.allowed_apps" not in sent
+    # The admin's placeholder for a set secret is never sent as its value.
+    values["voice.realtime_openai_api_key"] = "__set__"
+    assert "voice.realtime_openai_api_key" not in ks.profile_settings(VOICE_DEFS, values, profile)

@@ -62,7 +62,7 @@ DEFINITION_FIELDS = (
     "dependsOnValue", "alsoDependsOn", "alsoDependsOnValue", "notice",
 )
 
-SECRET_MASK = "__set__"
+SECRET_MASK = ks.SECRET_MASK
 
 
 def local_address(target):
@@ -201,6 +201,12 @@ class Leader:
         for raw in read_json(self.data / "profiles.json", []) or []:
             p = ks.parse_profile(raw)
             if p and p["id"] and p["id"] != ks.UPDATES_ONLY_ID:
+                # Saved before the voice keys had switches: they traveled
+                # with Voice Satellite then, and still do.
+                if "credentialsOffered" not in raw:
+                    p["credentials"] += [
+                        k for k, c in ks.FLEET_FORMER_CATEGORY_CREDENTIALS.items()
+                        if c in p["categories"] and k not in p["credentials"]]
                 self.profiles.append(p)
         if not any(p["id"] == ks.DEFAULT_ID for p in self.profiles):
             self.profiles.insert(0, ks.default_profile())
@@ -220,7 +226,9 @@ class Leader:
         write_json(self.data / "fleet_settings.json", self.store, private=True)
 
     def _save_profiles(self):
-        write_json(self.data / "profiles.json", self.profiles)
+        write_json(self.data / "profiles.json",
+                   [{**p, "credentialsOffered": sorted(ks.FLEET_CREDENTIAL_KEYS)}
+                    for p in self.profiles])
 
     def _save_members(self):
         write_json(self.data / "members.json", [m.to_json() for m in self.members.values()])
@@ -913,7 +921,8 @@ class Leader:
                 d["optionLabels"] = {k: v for k, v in (d.get("optionLabels") or {}).items()
                                      if k in d["options"]}
             definitions.append(d)
-            if row["key"] in values:
+            if row["key"] in values and not (row.get("secret")
+                                             and values[row["key"]] == SECRET_MASK):
                 panel_values[row["key"]] = values[row["key"]]
             elif not row.get("secret") and "value" in row:
                 panel_values[row["key"]] = row["value"]
@@ -995,7 +1004,7 @@ class Leader:
                 rejected.append(key)
                 errors[key] = error
                 continue
-            if d.get("secret") and value == "":
+            if d.get("secret") and value in ("", SECRET_MASK):
                 continue  # an untouched secret field keeps the secret
             if isinstance(value, float) and value.is_integer():
                 value = int(value)  # a panel keeps a whole number as an int

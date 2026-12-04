@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.9
+
+Voice assistant settings reach every panel (see `docs/voice-sync.md`).
+
+- **The fleet rules follow Kiosk Satellite 2026.12.2.** Timers, Alarms, Calendar, Navigation and Ground Control are categories, so the `voice.timer_*` settings are no longer dropped at Import.
+- **The realtime API keys and the MCP token have their own credential switches.** A profile saved earlier that syncs Voice Satellite keeps sending them; a new one leaves them off.
+- **LED Control is a category**, off by default, for the voice LED colors.
+- **`__set__` is never sent as a secret's value**, nor read or saved as one.
+
 ## 0.4.8
 
 Fixes from a review of the whole add-on.

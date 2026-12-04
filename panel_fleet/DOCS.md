@@ -94,7 +94,7 @@ A profile decides what a member gets, as on a panel's own Fleet Management page:
 | Part | What it does |
 | --- | --- |
 | Categories | Which settings pages travel. |
-| Credentials | Home Assistant token (off by default: it names a user), Music Assistant token, Immich API key and intercom key, each on its own switch. |
+| Credentials | Home Assistant token (off by default: it names a user), Music Assistant token, Immich API key, intercom key, and the realtime voice API keys and MCP token (off by default: they are billed per use), each on its own switch. |
 | Dashboard | Whether the start page (`browser.start_url`) travels. Off by default. |
 | Excluded settings | Settings taken out whatever their category says. By default the ones that belong to one screen or room: zoom and scales, brightness, volumes, orientation, local files, camera tuning, intercom answer mode, the voice mute. |
 
@@ -112,7 +112,7 @@ Panel Fleet holds secrets. It keeps them in its `/data` folder, which **Home Ass
 | --- | --- |
 | `options.json` (the add-on configuration) | **panel_password**, your panels' remote admin password. |
 | `secrets.json` (readable by the add-on only) | Each member's **fleet token**, and the nonce of an invitation still waiting. A fleet token opens only a panel's fleet endpoints and its update commands, and stops working when the panel leaves the fleet. |
-| `fleet_settings.json` | The fleet's settings, **credentials included**: the Home Assistant token, Music Assistant token, Immich API key, intercom key, kiosk PIN and any other secret setting the source panel held. |
+| `fleet_settings.json` | The fleet's settings, **credentials included**: the Home Assistant token, Music Assistant token, Immich API key, intercom key, realtime voice API keys, kiosk PIN and any other secret setting the source panel held. |
 | `profiles.json`, `members.json`, `leader.json`, `devices.json` | Profiles, the members' public facts (including their ABIs and agent mode), the leader's id, and what discovery found. |
 | `apks/` | The uploaded APKs, one per ABI. |
 | `wake_models/`, `wake_models.json` | The custom wake word models, and whether they are mirrored. |

@@ -3,11 +3,12 @@
 Panel Fleet leads Kiosk Satellite panels over their own fleet wire, so what
 travels, how it is fingerprinted and who counts as a member must be exactly
 what a Kiosk Satellite leader would do. Everything here is ported from
-kiosk-satellite 2026.9.87, and names the Dart it came from:
+kiosk-satellite 2026.12.2, and names the Dart it came from:
 
 - app/lib/managers/settings/definitions.dart: fleetSyncCategories,
-  fleetCategoryOf, fleetCredentials, fleetDashboardKeys,
-  fleetDefaultCredentials, fleetDefaultExcluded, fleetDefaultCategories,
+  fleetCategoryOf, fleetCredentials, fleetFormerCategoryCredentials,
+  fleetDashboardKeys, fleetDefaultCredentials, fleetDefaultExcluded,
+  fleetFollowsKey, fleetDefaultCategories,
   isPluginScreensaver, decodeEspHomeExcludedEntities.
 - app/lib/managers/fleet/fleet_sync_manager.dart: SyncProfile, syncs,
   profileSettings, fingerprintOf, _rosterRevision, _pluginScreensaverSetting,
@@ -22,7 +23,7 @@ import hashlib
 import json
 import re
 
-KS_SOURCE_VERSION = "2026.9.87"
+KS_SOURCE_VERSION = "2026.12.2"
 
 # ── definitions.dart ──────────────────────────────────────────────────
 
@@ -30,7 +31,9 @@ KS_SOURCE_VERSION = "2026.9.87"
 # category, the name both UIs show for it and what stays per kiosk inside
 # it. The Web Content grants ride with Web Browsing.
 FLEET_SYNC_CATEGORIES = [
-    ("Home Assistant", "Home Assistant Setup", ""),
+    ("Navigation", "Navigation", ""),
+    ("Ground Control", "Ground Control", ""),
+    ("Home Assistant", "Home Assistant", ""),
     ("Voice Satellite", "Voice Satellite", "the assigned satellite"),
     ("Screen & Audio", "Screen & Audio", "microphone and speaker devices, mic gain"),
     ("Browser", "Web Browsing", ""),
@@ -46,7 +49,14 @@ FLEET_SYNC_CATEGORIES = [
     ("Launcher", "App Launcher", ""),
     ("Gestures", "Gestures", ""),
     ("Intercom", "Intercom", "the key, unless synced as a credential"),
+    ("Alarms", "Alarms", "the alarms themselves"),
+    ("Calendar", "Calendar", "the calendars hidden with their chips"),
+    ("Timers", "Timers", "the kiosks picked in Share with, the timer sound"),
     ("Device", "Device", "name, remote administration, renderer workarounds, scale"),
+    # Not a Kiosk Satellite fleet category: Panel Fleet's own, so the voice
+    # LED colors (led.voice.*) can travel. A follower takes any setting it
+    # knows that is not per device, whatever its category.
+    ("LED Control", "LED Control", ""),
 ]
 CATEGORY_IDS = [c[0] for c in FLEET_SYNC_CATEGORIES]
 CATEGORY_TITLES = {c[0]: c[1] for c in FLEET_SYNC_CATEGORIES}
@@ -57,8 +67,34 @@ FLEET_CREDENTIALS = [
     ("sendspin.ma_token", "Music Assistant token"),
     ("screensaver.immich_api_key", "Immich API key"),
     ("intercom.key", "Intercom key"),
+    ("voice.realtime_openai_api_key", "OpenAI API key"),
+    ("voice.realtime_xai_api_key", "xAI API key"),
+    ("voice.realtime_gemini_api_key", "Gemini API key"),
+    ("voice.realtime_vercel_api_key", "Vercel AI Gateway API key"),
+    ("voice.realtime_mcp_token", "MCP server token"),
 ]
 FLEET_CREDENTIAL_KEYS = frozenset(k for k, _ in FLEET_CREDENTIALS)
+
+# Credentials that traveled with a category before they had a switch of
+# their own: a profile saved before the switches keeps them on where it
+# synced that category. New profiles leave them off: the keys are billed.
+FLEET_FORMER_CATEGORY_CREDENTIALS = {k: "Voice Satellite" for k, _ in FLEET_CREDENTIALS
+                                     if k.startswith("voice.")}
+
+# Hidden settings that travel exactly when another one does: the key and
+# the category of the one they follow.
+_MIN_BRIGHTNESS = ("screen.adaptive_min_brightness", "Screen & Audio")
+FLEET_FOLLOWS_KEY = {
+    "screen.adaptive_point2_position": _MIN_BRIGHTNESS,
+    "screen.adaptive_point2_level": _MIN_BRIGHTNESS,
+    "screen.adaptive_point3_position": _MIN_BRIGHTNESS,
+    "screen.adaptive_point3_level": _MIN_BRIGHTNESS,
+    "screen.adaptive_inverted": _MIN_BRIGHTNESS,
+    "kiosk.allowed_apps": ("launcher.apps", "Launcher"),
+}
+
+# What the admin API shows in place of a secret that is set. Never a value.
+SECRET_MASK = "__set__"
 
 # The dashboard: synced only when a profile includes it.
 FLEET_DASHBOARD_KEYS = frozenset({"browser.start_url"})
@@ -84,12 +120,23 @@ FLEET_DEFAULT_EXCLUDED = [
     "screen.adaptive_max_brightness",
     "screen.adaptive_dark_lux",
     "screen.adaptive_bright_lux",
+    "screen.adaptive_use_entity",
+    "screen.adaptive_light_entity",
     "screensaver.brightness_level",
     "screensaver.dim_level",
     "audio.media_volume",
     "audio.assistant_volume",
     "notifications.volume",
     "ha.tap_sound_volume",
+    "voice_chimes.wake_volume",
+    "voice_chimes.done_volume",
+    "voice_chimes.error_volume",
+    "voice_chimes.alert_volume",
+    "voice_chimes.announce_volume",
+    "audio.adaptive_volume_assistant",
+    "audio.adaptive_volume_media",
+    "audio.adaptive_volume_intercom",
+    "audio.adaptive_volume_curve",
     "screensaver.gallery_items",
     "screensaver.local_folder",
     "screensaver.clock_background",
@@ -99,9 +146,12 @@ FLEET_DEFAULT_EXCLUDED = [
     "motion.fps",
     "face.sensitivity",
     "camera.snapshot_resolution",
+    "motion.use_entity",
+    "motion.entity",
     "browser.cutout_mode",
     "screen.orientation",
     "intercom.volume",
+    "intercom.ring_volume",
     "intercom.answer_mode",
     "voice.mute",
     "voice.tts_output",
@@ -109,6 +159,7 @@ FLEET_DEFAULT_EXCLUDED = [
 
 # What a new follower gets unless the leader says otherwise.
 FLEET_DEFAULT_CATEGORIES = [
+    "Ground Control",
     "Home Assistant",
     "Voice Satellite",
     "Browser",
@@ -292,6 +343,9 @@ def syncs(definition, profile):
     if definition.get("perDevice"):
         return False
     key = definition["key"]
+    lead = FLEET_FOLLOWS_KEY.get(key)
+    if lead:
+        return syncs({"key": lead[0], "category": lead[1]}, profile)
     if key in profile["excluded"]:
         return False
     if key in FLEET_CREDENTIAL_KEYS:
@@ -354,6 +408,10 @@ def profile_settings(definitions, values, profile):
         # A secret never read has no value to send; Kiosk Satellite never
         # holds a null setting either.
         if value is None or plugin_screensaver_setting(key, value):
+            continue
+        # The mask is what the admin shows for a secret, never the secret:
+        # sent, it would replace a follower's working key.
+        if d.get("secret") and value == SECRET_MASK:
             continue
         out[key] = fleet_value(key, value)
     return out
