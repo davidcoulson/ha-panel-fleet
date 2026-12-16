@@ -367,6 +367,7 @@ TEMPLATE = """
     {%- set ents = device_entities(dev) -%}
     {%- set page = ents | select('match', '^sensor\\..*_current_page(_\\d+)?$') | list -%}
     {%- set ns.out = dict(ns.out, **{s.state: {
+        'page': page[0] if page else '',
         'url': states(page[0]) if page else '',
         'device': dev,
         'name': device_attr(dev, 'name_by_user') or device_attr(dev, 'name')}}) -%}
@@ -376,26 +377,65 @@ TEMPLATE = """
 """
 
 
+# The template walks every sensor in Home Assistant, and each walk leaves
+# Home Assistant holding the states it touched (its template-state cache), so
+# it runs rarely; between walks only each panel's page sensor is read.
+DISCOVER_EVERY = 1800
+# A panel with no match yet (just found, or its address changed) asks again
+# this often rather than at every poll.
+DISCOVER_RETRY = 300
+ha_map = {"by_ip": {}, "at": float("-inf")}
+
+
+async def _ha_discover(session):
+    async with session.post(
+        f"{HA_API}/template",
+        headers={"Authorization": f"Bearer {HA_TOKEN}"},
+        json={"template": TEMPLATE},
+    ) as r:
+        r.raise_for_status()
+        ha_map["by_ip"] = json.loads(await r.text())
+    ha_map["at"] = time.time()
+
+
+async def _ha_page(session, entity_id):
+    """The page sensor's state, or None when the sensor is gone."""
+    async with session.get(
+        f"{HA_API}/states/{entity_id}",
+        headers={"Authorization": f"Bearer {HA_TOKEN}"},
+    ) as r:
+        if r.status == 404:
+            return None
+        r.raise_for_status()
+        return (await r.json()).get("state") or ""
+
+
 async def enrich_from_ha(session):
     """Match each panel to its ESPHome device by its IPv4 address sensor, and
     read the page it reports showing."""
     if not HA_API or not HA_TOKEN:
         fleet.ha_error = "not connected to Home Assistant"
         return
+    hosts = {d.get("host") for d in fleet.devices.values() if d.get("host")}
+    age = time.time() - ha_map["at"]
     try:
-        async with session.post(
-            f"{HA_API}/template",
-            headers={"Authorization": f"Bearer {HA_TOKEN}"},
-            json={"template": TEMPLATE},
-        ) as r:
-            r.raise_for_status()
-            by_ip = json.loads(await r.text())
+        if age >= DISCOVER_EVERY or (hosts - ha_map["by_ip"].keys() and age >= DISCOVER_RETRY):
+            await _ha_discover(session)
+        else:
+            for host in hosts & ha_map["by_ip"].keys():
+                v = ha_map["by_ip"][host]
+                if v.get("page"):
+                    url = await _ha_page(session, v["page"])
+                    if url is None:
+                        ha_map["at"] = float("-inf")   # the sensor was renamed or removed: walk again next poll
+                    else:
+                        v["url"] = url
         fleet.ha_error = None
     except Exception as e:
         fleet.ha_error = f"Home Assistant: {e}"[:200]
         return
     for d in fleet.devices.values():
-        v = by_ip.get(d.get("host") or "")
+        v = ha_map["by_ip"].get(d.get("host") or "")
         if v:
             url = v.get("url") or ""
             d["dashboard_url"] = url if url.startswith("http") else None
