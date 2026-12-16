@@ -407,7 +407,9 @@ async def _ha_discover(session):
     ha_map.update(by_ip=by_ip, at=time.time(), dirty=moved)
     for ident, d in fleet.devices.items():
         if ident not in hosts or d.get("host") != hosts[ident]:
-            continue   # moved while the walk ran: matched by the next one
+            d.pop("ha_host", None)   # moved while the walk ran (and maybe back): matched by the next one
+            ha_map["dirty"] = True
+            continue
         v = by_ip.get(d.get("host") or "")
         dev = v.get("device") if v else None
         # Matched to another Home Assistant device than before (two panels
@@ -451,6 +453,9 @@ async def enrich_from_ha(session):
 async def _enrich(session):
     now = time.time()
     devices = list(fleet.devices.values())
+    for d in devices:   # saved by 0.4.8, which kept no ha_seen: its last match is the device to confirm against
+        if "ha_seen" not in d and d.get("ha_device"):
+            d["ha_seen"] = d["ha_device"]
     moved = [d for d in devices if d.get("host") and d.get("host") != d.get("ha_host")]
     for d in moved:   # what was matched at the old address is not this panel's any more
         for k in ("dashboard_url", "ha_device", "ha_name"):

@@ -265,3 +265,28 @@ async def test_a_move_then_an_empty_walk_then_another_device_waits(app, clock):
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
     assert _dash(app, "ks:a") == "http://ha/lounge0"
+
+
+async def test_a_move_away_and_back_during_the_walk_still_waits(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    s.by_ip["10.0.0.5"] = _entry("sensor.lounge_current_page", "http://ha/lounge0", "dev9", "Lounge")
+    s.delay = 0.05
+    clock[0] += app.DISCOVER_EVERY
+    task = asyncio.ensure_future(app.enrich_from_ha(s))
+    await asyncio.sleep(0.01)
+    app.fleet.devices["ks:a"]["host"] = "10.0.0.9"
+    await asyncio.sleep(0.01)
+    app.fleet.devices["ks:a"]["host"] = "10.0.0.5"
+    await task
+    assert _dash(app, "ks:a") is None
+
+
+async def test_a_panel_saved_by_0_4_8_confirms_a_different_device(app, clock):
+    app.fleet.devices["ks:a"].update(ha_device="dev9", dashboard_url="http://ha/old")
+    s = _Session()
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None and _dash(app, "ks:b") == "http://ha/office0"
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") == "http://ha/kitchen0"
