@@ -136,6 +136,8 @@ class Fleet:
             log.info("found %s at %s", fields.get("name") or ident, fields.get("host"))
             if self.on_new:
                 self.on_new(d)
+        if fields.get("host") and fields["host"] != d.get("host"):
+            d["host_rev"] = d.get("host_rev", 0) + 1   # a walk running meanwhile does not match it
         for k, v in fields.items():
             if v not in (None, ""):
                 d[k] = v
@@ -393,8 +395,8 @@ HA_LOCK = asyncio.Lock()
 
 async def _ha_discover(session):
     ha_map["tried"] = time.time()
-    hosts = {ident: d.get("host") for ident, d in fleet.devices.items()}   # before the wait: a move meanwhile is not matched
-    moved = any(h and fleet.devices[i].get("ha_host") not in (None, h) for i, h in hosts.items())
+    hosts = {ident: (d.get("host"), d.get("host_rev", 0)) for ident, d in fleet.devices.items()}   # before the wait: a move meanwhile is not matched
+    moved = any(h and fleet.devices[i].get("ha_host") not in (None, h) for i, (h, _rev) in hosts.items())
     async with session.post(
         f"{HA_API}/template",
         headers={"Authorization": f"Bearer {HA_TOKEN}"},
@@ -406,7 +408,7 @@ async def _ha_discover(session):
     # minutes on): Home Assistant's address sensors can lag the move.
     ha_map.update(by_ip=by_ip, at=time.time(), dirty=moved)
     for ident, d in fleet.devices.items():
-        if ident not in hosts or d.get("host") != hosts[ident]:
+        if ident not in hosts or (d.get("host"), d.get("host_rev", 0)) != hosts[ident]:
             d.pop("ha_host", None)   # moved while the walk ran (and maybe back): matched by the next one
             ha_map["dirty"] = True
             continue
@@ -476,8 +478,8 @@ async def _enrich(session):
             except Exception as e:
                 errors.append(f"Home Assistant: {v['page']}: {e}")
                 return
-            if url is None:   # renamed or removed: no link until the next walk finds it
-                v["url"] = ""
+            if url is None:   # renamed or removed: no link, and no read of that id, until the next walk finds it
+                v["url"] = v["page"] = ""
                 ha_map["dirty"] = True
             else:
                 v["url"] = url
@@ -510,7 +512,7 @@ async def _enrich(session):
 def view(d, leader):
     latest = fleet.latest.get("ks", {}).get("version")
     installed = d.get("version")
-    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host", "ha_seen", "ha_candidate")}
+    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host", "ha_seen", "ha_candidate", "host_rev")}
     out["latest"] = latest
     out["version_status"] = version_status(installed, latest)
     out["fork"] = fork_suffix(installed)

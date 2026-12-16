@@ -275,11 +275,36 @@ async def test_a_move_away_and_back_during_the_walk_still_waits(app, clock):
     clock[0] += app.DISCOVER_EVERY
     task = asyncio.ensure_future(app.enrich_from_ha(s))
     await asyncio.sleep(0.01)
-    app.fleet.devices["ks:a"]["host"] = "10.0.0.9"
+    app.fleet.upsert("a", host="10.0.0.9")
     await asyncio.sleep(0.01)
-    app.fleet.devices["ks:a"]["host"] = "10.0.0.5"
+    app.fleet.upsert("a", host="10.0.0.5")
     await task
     assert _dash(app, "ks:a") is None
+
+
+async def test_a_new_panel_moving_away_and_back_during_its_first_walk_waits(app, clock):
+    s = _Session()
+    s.delay = 0.05
+    task = asyncio.ensure_future(app.enrich_from_ha(s))
+    await asyncio.sleep(0.01)
+    app.fleet.upsert("a", host="10.0.0.9")
+    await asyncio.sleep(0.01)
+    app.fleet.upsert("a", host="10.0.0.5")
+    await task
+    assert _dash(app, "ks:a") is None and _dash(app, "ks:b") == "http://ha/office0"
+
+
+async def test_a_gone_page_sensor_id_is_not_read_again_before_a_walk(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    del s.pages["sensor.kitchen_current_page"]
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    s.pages["sensor.kitchen_current_page"] = "http://ha/someone-else"   # the id is reused elsewhere
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None
+    assert s.reads.count("sensor.kitchen_current_page") == 1
 
 
 async def test_a_panel_saved_by_0_4_8_confirms_a_different_device(app, clock):
