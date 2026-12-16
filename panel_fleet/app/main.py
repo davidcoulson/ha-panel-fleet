@@ -144,6 +144,7 @@ class Fleet:
             # panel's any more; the next walk matches it again.
             for k in ("ha_host", "ha_candidate", "ha_candidate_at", "dashboard_url", "ha_device", "ha_name"):
                 d.pop(k, None)
+            d["ha_moved"] = True   # its next match is looked at again 5 minutes on
         for k, v in fields.items():
             if v not in (None, ""):
                 d[k] = v
@@ -434,10 +435,10 @@ async def _ha_discover(session):
                 continue
         d.pop("ha_candidate", None)
         d.pop("ha_candidate_at", None)
-        if dev and d.get("ha_seen") is None:
-            # A first match is looked at again 5 minutes on (the address may
-            # have been another panel's). Kept on the panel, so a restart
-            # meanwhile does not drop it.
+        if dev and (d.get("ha_seen") is None or d.pop("ha_moved", False)):
+            # A first match, or the first after a move, is looked at again 5
+            # minutes on (Home Assistant's address sensors may lag). Kept on
+            # the panel, so a restart meanwhile does not drop it.
             d["ha_verify_at"] = time.time() + DISCOVER_RETRY
         elif d.get("ha_verify_at", float("inf")) <= time.time():
             d.pop("ha_verify_at", None)   # this walk, late enough, agreed
@@ -531,7 +532,7 @@ async def _enrich(session):
 def view(d, leader):
     latest = fleet.latest.get("ks", {}).get("version")
     installed = d.get("version")
-    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host", "ha_seen", "ha_candidate", "ha_candidate_at", "ha_verify_at", "host_rev")}
+    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host", "ha_seen", "ha_candidate", "ha_candidate_at", "ha_verify_at", "ha_moved", "host_rev")}
     out["latest"] = latest
     out["version_status"] = version_status(installed, latest)
     out["fork"] = fork_suffix(installed)

@@ -184,17 +184,22 @@ async def test_a_swap_during_the_walk_is_not_matched(app, clock):
 async def test_a_match_after_a_move_is_checked_by_the_next_walk(app, clock):
     s = _Session()
     await app.enrich_from_ha(s)
-    app.fleet.devices["ks:a"]["host"] = "10.0.0.7"
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)   # the first match's recheck
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 2
+    app.fleet.upsert("a", host="10.0.0.7")
     s.by_ip["10.0.0.7"] = s.by_ip.pop("10.0.0.5")
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    assert s.templates == 3 and _dash(app, "ks:a") == "http://ha/kitchen0"
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
-    assert s.templates == 2 and _dash(app, "ks:a") == "http://ha/kitchen0"
+    assert s.templates == 4
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
-    assert s.templates == 3
-    clock[0] += app.DISCOVER_RETRY
-    await app.enrich_from_ha(s)
-    assert s.templates == 3
+    assert s.templates == 4
 
 
 async def test_a_walk_that_no_longer_finds_a_panel_clears_its_link(app, clock):
