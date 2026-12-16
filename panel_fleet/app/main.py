@@ -406,11 +406,23 @@ async def _ha_discover(session):
     # minutes on): Home Assistant's address sensors can lag the move.
     ha_map.update(by_ip=by_ip, at=time.time(), dirty=moved)
     for ident, d in fleet.devices.items():
-        # The address this panel's match was made for: a panel that moves
-        # (two swapping addresses included) is matched again, not read
-        # through the other's sensor.
-        if ident in hosts and d.get("host") == hosts[ident]:
-            d["ha_host"] = d.get("host")
+        if ident not in hosts or d.get("host") != hosts[ident]:
+            continue   # moved while the walk ran: matched by the next one
+        v = by_ip.get(d.get("host") or "")
+        dev = v.get("device") if v else None
+        # Matched to another Home Assistant device than before (two panels
+        # swapping addresses, read before Home Assistant caught up): taken
+        # only when the next walk says the same.
+        if dev and d.get("ha_seen") not in (None, dev) and d.get("ha_candidate") != dev:
+            d["ha_candidate"] = dev
+            ha_map["dirty"] = True
+            continue
+        d.pop("ha_candidate", None)
+        # The address this panel's match was made for: a panel that moves is
+        # matched again, not read through another panel's sensor.
+        d["ha_host"] = d.get("host")
+        if dev:
+            d["ha_seen"] = dev
 
 
 async def _ha_page(session, entity_id):
@@ -471,8 +483,10 @@ async def _enrich(session):
         errors.insert(0, ha_map["walk_error"])
     fleet.ha_error = "; ".join(errors)[:200] or None
     for d in fleet.devices.values():
-        if d.get("host") != d.get("ha_host"):
-            continue   # moved since its match: cleared above, matched by the next walk
+        if d.get("host") != d.get("ha_host"):   # moved since its match (during this call too)
+            for k in ("dashboard_url", "ha_device", "ha_name"):
+                d.pop(k, None)
+            continue
         v = ha_map["by_ip"].get(d.get("host") or "")
         if v:
             url = v.get("url") or ""
@@ -490,7 +504,7 @@ async def _enrich(session):
 def view(d, leader):
     latest = fleet.latest.get("ks", {}).get("version")
     installed = d.get("version")
-    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host")}
+    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host", "ha_seen", "ha_candidate")}
     out["latest"] = latest
     out["version_status"] = version_status(installed, latest)
     out["fork"] = fork_suffix(installed)

@@ -56,7 +56,7 @@ class _Session:
             return _Resp(500, {})
         if entity not in self.pages:
             return _Resp(404, {})
-        return _Resp(200, {"state": self.pages[entity]})
+        return _Resp(200, {"state": self.pages[entity]}, self.delay)
 
 
 @pytest.fixture
@@ -102,15 +102,19 @@ async def test_swapped_addresses_are_matched_again_not_crossed(app, clock):
     s = _Session()
     await app.enrich_from_ha(s)
     app.fleet.devices["ks:a"]["host"], app.fleet.devices["ks:b"]["host"] = "10.0.0.6", "10.0.0.5"
-    s.by_ip = {"10.0.0.6": s.by_ip["10.0.0.5"], "10.0.0.5": s.by_ip["10.0.0.6"]}   # Home Assistant sees the swap too
+    # Home Assistant agrees: the office's device is at .6 still, so panel a (now
+    # at .6) is the office's panel... a real swap of devices between screens.
     clock[0] += 60
     await app.enrich_from_ha(s)
     # Too soon to walk: neither shows the other's page meanwhile.
     assert s.templates == 1 and _dash(app, "ks:a") is None and _dash(app, "ks:b") is None
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
-    assert s.templates == 2
-    assert app.fleet.devices["ks:a"]["ha_name"] == "Kitchen" and _dash(app, "ks:a") == "http://ha/kitchen0"
+    assert s.templates == 2 and _dash(app, "ks:a") is None   # another device than before: waits for a second walk
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 3
+    assert app.fleet.devices["ks:a"]["ha_name"] == "Office" and _dash(app, "ks:a") == "http://ha/office0"
 
 
 async def test_a_gone_page_sensor_drops_its_link_and_walks_after_the_gap(app, clock):
@@ -205,3 +209,28 @@ async def test_slow_page_reads_run_together(app, clock):
     t = asyncio.get_running_loop().time()
     await app.enrich_from_ha(s)
     assert asyncio.get_running_loop().time() - t < 0.35
+
+
+async def test_a_lagging_map_after_a_swap_is_not_taken_at_once(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    app.fleet.devices["ks:a"]["host"], app.fleet.devices["ks:b"]["host"] = "10.0.0.6", "10.0.0.5"
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)   # Home Assistant still has the old addresses
+    assert _dash(app, "ks:a") is None and _dash(app, "ks:b") is None
+    s.by_ip = {"10.0.0.6": s.by_ip["10.0.0.5"], "10.0.0.5": s.by_ip["10.0.0.6"]}   # caught up
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert app.fleet.devices["ks:a"]["ha_name"] == "Kitchen" and app.fleet.devices["ks:b"]["ha_name"] == "Office"
+
+
+async def test_a_move_during_page_reads_clears_the_old_link(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    s.delay = 0.05
+    clock[0] += 60
+    task = asyncio.ensure_future(app.enrich_from_ha(s))
+    await asyncio.sleep(0.01)
+    app.fleet.devices["ks:a"]["host"] = "10.0.0.9"
+    await task
+    assert _dash(app, "ks:a") is None and "ha_device" not in app.fleet.devices["ks:a"]
