@@ -359,3 +359,17 @@ async def test_a_new_panel_on_a_reused_address_is_looked_at_again(app, clock):
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
     assert app.fleet.devices["ks:a"]["ha_name"] == "Kitchen"
+
+
+async def test_a_restart_soon_after_a_first_match_keeps_its_recheck(app, clock, monkeypatch):
+    s = _Session()
+    s.by_ip["10.0.0.5"] = _entry("sensor.old_current_page", "http://ha/old0", "dev7", "Old panel")   # stale in HA
+    await app.enrich_from_ha(s)
+    monkeypatch.setattr(app, "ha_map", {"by_ip": {}, "at": float("-inf"), "tried": float("-inf"), "dirty": False})
+    clock[0] += 10   # restarted: walks at once, still stale
+    await app.enrich_from_ha(s)
+    s.by_ip["10.0.0.5"] = _entry("sensor.kitchen_current_page", "http://ha/kitchen0", "dev1", "Kitchen")   # caught up
+    for _ in range(3):
+        clock[0] += app.DISCOVER_RETRY
+        await app.enrich_from_ha(s)
+    assert app.fleet.devices["ks:a"]["ha_name"] == "Kitchen"
