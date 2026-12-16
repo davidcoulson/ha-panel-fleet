@@ -158,3 +158,50 @@ async def test_overlapping_calls_walk_once(app, clock):
     s.delay = 0.05
     await asyncio.gather(*(app.enrich_from_ha(s) for _ in range(3)))
     assert s.templates == 1
+
+
+async def test_a_swap_during_the_walk_is_not_matched(app, clock):
+    s = _Session()
+    s.delay = 0.05
+    task = asyncio.ensure_future(app.enrich_from_ha(s))
+    await asyncio.sleep(0.01)
+    app.fleet.devices["ks:a"]["host"], app.fleet.devices["ks:b"]["host"] = "10.0.0.6", "10.0.0.5"
+    await task
+    assert _dash(app, "ks:a") is None and _dash(app, "ks:b") is None
+
+
+async def test_a_match_after_a_move_is_checked_by_the_next_walk(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    app.fleet.devices["ks:a"]["host"] = "10.0.0.7"
+    s.by_ip["10.0.0.7"] = s.by_ip.pop("10.0.0.5")
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 2 and _dash(app, "ks:a") == "http://ha/kitchen0"
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 3
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 3
+
+
+async def test_a_walk_that_no_longer_finds_a_panel_clears_its_link(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    del s.by_ip["10.0.0.5"]
+    clock[0] += app.DISCOVER_EVERY
+    await app.enrich_from_ha(s)
+    assert s.templates == 2
+    assert _dash(app, "ks:a") is None and "ha_device" not in app.fleet.devices["ks:a"]
+    assert _dash(app, "ks:b") == "http://ha/office0"
+
+
+async def test_slow_page_reads_run_together(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    s.delay = 0.2
+    clock[0] += 60
+    t = asyncio.get_running_loop().time()
+    await app.enrich_from_ha(s)
+    assert asyncio.get_running_loop().time() - t < 0.35
