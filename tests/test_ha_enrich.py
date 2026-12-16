@@ -87,15 +87,22 @@ async def test_walks_once_then_reads_only_the_page_sensors(app, clock):
     s = _Session()
     await app.enrich_from_ha(s)
     assert s.templates == 1 and _dash(app, "ks:a") == "http://ha/kitchen0"
-    for _ in range(5):
+    for _ in range(4):
         clock[0] += 60
         await app.enrich_from_ha(s)
-    assert s.templates == 1 and len(s.reads) == 10
+    assert s.templates == 1 and len(s.reads) == 8
     assert _dash(app, "ks:a") == "http://ha/kitchen" and _dash(app, "ks:b") == "http://ha/office"
     assert app.fleet.ha_error is None
+    clock[0] += 60
+    await app.enrich_from_ha(s)   # first matches are looked at once more
+    assert s.templates == 2
+    for _ in range(25):
+        clock[0] += 60
+        await app.enrich_from_ha(s)
+    assert s.templates == 2
     clock[0] += app.DISCOVER_EVERY
     await app.enrich_from_ha(s)
-    assert s.templates == 2
+    assert s.templates == 3
 
 
 async def test_swapped_addresses_are_matched_again_not_crossed(app, clock):
@@ -340,3 +347,15 @@ async def test_a_move_between_the_two_looks_starts_confirmation_again(app, clock
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
     assert _dash(app, "ks:a") is None
+
+
+async def test_a_new_panel_on_a_reused_address_is_looked_at_again(app, clock):
+    s = _Session()
+    s.by_ip["10.0.0.5"] = _entry("sensor.old_current_page", "http://ha/old0", "dev7", "Old panel")   # stale in HA
+    await app.enrich_from_ha(s)
+    s.by_ip["10.0.0.5"] = _entry("sensor.kitchen_current_page", "http://ha/kitchen0", "dev1", "Kitchen")   # caught up
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert app.fleet.devices["ks:a"]["ha_name"] == "Kitchen"

@@ -430,6 +430,8 @@ async def _ha_discover(session):
                 continue
         d.pop("ha_candidate", None)
         d.pop("ha_candidate_at", None)
+        if dev and d.get("ha_seen") is None:
+            ha_map["dirty"] = True   # a first match is looked at again 5 minutes on: the address may have been another panel's
         # The address this panel's match was made for: a panel that moves is
         # matched again, not read through another panel's sensor.
         d["ha_host"] = d.get("host")
