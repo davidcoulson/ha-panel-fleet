@@ -417,12 +417,17 @@ async def _ha_discover(session):
         # Matched to another Home Assistant device than before (two panels
         # swapping addresses, read before Home Assistant caught up): taken
         # only when the next walk says the same.
-        if dev and d.get("ha_seen") not in (None, dev) and d.get("ha_candidate") != dev:
-            d["ha_candidate"] = dev
-            d.pop("ha_host", None)   # unmatched meanwhile: no page read, no link
-            ha_map["dirty"] = True
-            continue
+        if dev and d.get("ha_seen") not in (None, dev):
+            if d.get("ha_candidate") != dev:
+                d["ha_candidate"], d["ha_candidate_at"] = dev, time.time()
+            # Confirmed by a walk at least DISCOVER_RETRY later (a restart
+            # walks at once: that is not a second look).
+            if time.time() - d["ha_candidate_at"] < DISCOVER_RETRY:
+                d.pop("ha_host", None)   # unmatched meanwhile: no page read, no link
+                ha_map["dirty"] = True
+                continue
         d.pop("ha_candidate", None)
+        d.pop("ha_candidate_at", None)
         # The address this panel's match was made for: a panel that moves is
         # matched again, not read through another panel's sensor.
         d["ha_host"] = d.get("host")
@@ -512,7 +517,7 @@ async def _enrich(session):
 def view(d, leader):
     latest = fleet.latest.get("ks", {}).get("version")
     installed = d.get("version")
-    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host", "ha_seen", "ha_candidate", "host_rev")}
+    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host", "ha_seen", "ha_candidate", "ha_candidate_at", "host_rev")}
     out["latest"] = latest
     out["version_status"] = version_status(installed, latest)
     out["fork"] = fork_suffix(installed)

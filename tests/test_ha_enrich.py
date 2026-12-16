@@ -315,3 +315,15 @@ async def test_a_panel_saved_by_0_4_8_confirms_a_different_device(app, clock):
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
     assert _dash(app, "ks:a") == "http://ha/kitchen0"
+
+
+async def test_a_restart_right_after_a_held_back_match_does_not_confirm_it(app, clock, monkeypatch):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    app.fleet.devices["ks:a"]["host"], app.fleet.devices["ks:b"]["host"] = "10.0.0.6", "10.0.0.5"
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)   # stale map: held back
+    monkeypatch.setattr(app, "ha_map", {"by_ip": {}, "at": float("-inf"), "tried": float("-inf"), "dirty": False})
+    clock[0] += 10   # restarted: walks at once, Home Assistant still stale
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None and _dash(app, "ks:b") is None
