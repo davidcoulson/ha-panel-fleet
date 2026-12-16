@@ -1,15 +1,19 @@
-"""How often Home Assistant is asked to walk every sensor."""
+"""How often Home Assistant is asked to walk every sensor, and what a panel
+shows from it."""
 
+import asyncio
 import json
 
 import pytest
 
 
 class _Resp:
-    def __init__(self, status, body):
-        self.status, self._body = status, body
+    def __init__(self, status, body, delay=0):
+        self.status, self._body, self._delay = status, body, delay
 
     async def __aenter__(self):
+        if self._delay:
+            await asyncio.sleep(self._delay)
         return self
 
     async def __aexit__(self, *exc):
@@ -26,18 +30,30 @@ class _Resp:
         return self._body
 
 
+def _entry(page, url, device, name):
+    return {"page": page, "url": url, "device": device, "name": name}
+
+
 class _Session:
     def __init__(self):
-        self.templates, self.reads, self.pages = 0, [], {"sensor.kitchen_current_page": "http://ha/kitchen"}
+        self.templates, self.reads = 0, []
+        self.template_status, self.delay = 200, 0
+        self.by_ip = {
+            "10.0.0.5": _entry("sensor.kitchen_current_page", "http://ha/kitchen0", "dev1", "Kitchen"),
+            "10.0.0.6": _entry("sensor.office_current_page", "http://ha/office0", "dev2", "Office"),
+        }
+        self.pages = {"sensor.kitchen_current_page": "http://ha/kitchen", "sensor.office_current_page": "http://ha/office"}
+        self.broken = set()
 
     def post(self, url, **kw):
         self.templates += 1
-        return _Resp(200, {"10.0.0.5": {"page": "sensor.kitchen_current_page", "url": "http://ha/first",
-                                        "device": "dev1", "name": "Kitchen"}})
+        return _Resp(self.template_status, dict(self.by_ip), self.delay)
 
     def get(self, url, **kw):
         entity = url.rsplit("/", 1)[1]
         self.reads.append(entity)
+        if entity in self.broken:
+            return _Resp(500, {})
         if entity not in self.pages:
             return _Resp(404, {})
         return _Resp(200, {"state": self.pages[entity]})
@@ -49,36 +65,61 @@ def app(monkeypatch):
 
     monkeypatch.setattr(main, "HA_API", "http://ha/api")
     monkeypatch.setattr(main, "HA_TOKEN", "token")
-    monkeypatch.setattr(main, "ha_map", {"by_ip": {}, "at": float("-inf")})
+    monkeypatch.setattr(main, "ha_map", {"by_ip": {}, "at": float("-inf"), "tried": float("-inf"), "dirty": False})
     main.fleet.devices.clear()
     main.fleet.devices["ks:a"] = {"id": "a", "host": "10.0.0.5"}
+    main.fleet.devices["ks:b"] = {"id": "b", "host": "10.0.0.6"}
     return main
 
 
-async def test_walks_once_then_reads_only_the_page_sensor(app, monkeypatch):
+@pytest.fixture
+def clock(app, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(app.time, "time", lambda: now[0])
+    return now
+
+
+def _dash(app, ident):
+    return app.fleet.devices[ident].get("dashboard_url")
+
+
+async def test_walks_once_then_reads_only_the_page_sensors(app, clock):
     s = _Session()
-    clock = [1000.0]
-    monkeypatch.setattr(app.time, "time", lambda: clock[0])
     await app.enrich_from_ha(s)
-    assert s.templates == 1 and app.fleet.devices["ks:a"]["dashboard_url"] == "http://ha/first"
+    assert s.templates == 1 and _dash(app, "ks:a") == "http://ha/kitchen0"
     for _ in range(5):
         clock[0] += 60
         await app.enrich_from_ha(s)
-    assert s.templates == 1
-    assert s.reads == ["sensor.kitchen_current_page"] * 5
-    assert app.fleet.devices["ks:a"]["dashboard_url"] == "http://ha/kitchen"
+    assert s.templates == 1 and len(s.reads) == 10
+    assert _dash(app, "ks:a") == "http://ha/kitchen" and _dash(app, "ks:b") == "http://ha/office"
     assert app.fleet.ha_error is None
     clock[0] += app.DISCOVER_EVERY
     await app.enrich_from_ha(s)
     assert s.templates == 2
 
 
-async def test_an_unmatched_panel_walks_again_only_after_the_retry_gap(app, monkeypatch):
+async def test_swapped_addresses_are_matched_again_not_crossed(app, clock):
     s = _Session()
-    clock = [1000.0]
-    monkeypatch.setattr(app.time, "time", lambda: clock[0])
     await app.enrich_from_ha(s)
-    app.fleet.devices["ks:b"] = {"id": "b", "host": "10.0.0.9"}   # no Home Assistant device has this address
+    app.fleet.devices["ks:a"]["host"], app.fleet.devices["ks:b"]["host"] = "10.0.0.6", "10.0.0.5"
+    s.by_ip = {"10.0.0.6": s.by_ip["10.0.0.5"], "10.0.0.5": s.by_ip["10.0.0.6"]}   # Home Assistant sees the swap too
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    # Too soon to walk: neither shows the other's page meanwhile.
+    assert s.templates == 1 and _dash(app, "ks:a") is None and _dash(app, "ks:b") is None
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 2
+    assert app.fleet.devices["ks:a"]["ha_name"] == "Kitchen" and _dash(app, "ks:a") == "http://ha/kitchen0"
+
+
+async def test_a_gone_page_sensor_drops_its_link_and_walks_after_the_gap(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    del s.pages["sensor.kitchen_current_page"]
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None and _dash(app, "ks:b") == "http://ha/office"
     clock[0] += 60
     await app.enrich_from_ha(s)
     assert s.templates == 1
@@ -87,15 +128,33 @@ async def test_an_unmatched_panel_walks_again_only_after_the_retry_gap(app, monk
     assert s.templates == 2
 
 
-async def test_a_gone_page_sensor_walks_again_next_poll(app, monkeypatch):
+async def test_a_failing_walk_is_not_retried_every_poll(app, clock):
     s = _Session()
-    clock = [1000.0]
-    monkeypatch.setattr(app.time, "time", lambda: clock[0])
+    s.template_status = 500
     await app.enrich_from_ha(s)
-    s.pages.clear()
+    assert s.templates == 1 and app.fleet.ha_error
+    for _ in range(4):
+        clock[0] += 60
+        await app.enrich_from_ha(s)
+    assert s.templates == 1 and app.fleet.ha_error
+    s.template_status = 200
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 2 and app.fleet.ha_error is None
+
+
+async def test_one_failing_page_read_does_not_hold_up_the_others(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    s.broken.add("sensor.kitchen_current_page")
     clock[0] += 60
     await app.enrich_from_ha(s)
+    assert _dash(app, "ks:b") == "http://ha/office"
+    assert "kitchen_current_page" in app.fleet.ha_error
+
+
+async def test_overlapping_calls_walk_once(app, clock):
+    s = _Session()
+    s.delay = 0.05
+    await asyncio.gather(*(app.enrich_from_ha(s) for _ in range(3)))
     assert s.templates == 1
-    clock[0] += 60
-    await app.enrich_from_ha(s)
-    assert s.templates == 2

@@ -381,21 +381,31 @@ TEMPLATE = """
 # Home Assistant holding the states it touched (its template-state cache), so
 # it runs rarely; between walks only each panel's page sensor is read.
 DISCOVER_EVERY = 1800
-# A panel with no match yet (just found, or its address changed) asks again
-# this often rather than at every poll.
+# A walk is never tried more often than this: a panel not matched yet (just
+# found, or moved to another address), a page sensor that went away, or a walk
+# that failed waits this long rather than walking at every poll.
 DISCOVER_RETRY = 300
-ha_map = {"by_ip": {}, "at": float("-inf")}
+# by_ip: the last walk's answer. at: when it succeeded. tried: when one was
+# last tried. dirty: a page sensor went away since.
+ha_map = {"by_ip": {}, "at": float("-inf"), "tried": float("-inf"), "dirty": False}
+HA_LOCK = asyncio.Lock()
 
 
 async def _ha_discover(session):
+    ha_map["tried"] = time.time()
     async with session.post(
         f"{HA_API}/template",
         headers={"Authorization": f"Bearer {HA_TOKEN}"},
         json={"template": TEMPLATE},
     ) as r:
         r.raise_for_status()
-        ha_map["by_ip"] = json.loads(await r.text())
-    ha_map["at"] = time.time()
+        by_ip = json.loads(await r.text())
+    ha_map.update(by_ip=by_ip, at=time.time(), dirty=False)
+    for d in fleet.devices.values():
+        # The address this panel's match was made for: a panel that moves
+        # (two swapping addresses included) is matched again, not read
+        # through the other's sensor.
+        d["ha_host"] = d.get("host")
 
 
 async def _ha_page(session, entity_id):
@@ -416,26 +426,46 @@ async def enrich_from_ha(session):
     if not HA_API or not HA_TOKEN:
         fleet.ha_error = "not connected to Home Assistant"
         return
-    hosts = {d.get("host") for d in fleet.devices.values() if d.get("host")}
-    age = time.time() - ha_map["at"]
-    try:
-        if age >= DISCOVER_EVERY or (hosts - ha_map["by_ip"].keys() and age >= DISCOVER_RETRY):
+    async with HA_LOCK:   # the poll loop and a new panel's first poll both come here
+        await _enrich(session)
+
+
+async def _enrich(session):
+    now = time.time()
+    devices = list(fleet.devices.values())
+    moved = [d for d in devices if d.get("host") and d.get("host") != d.get("ha_host")]
+    for d in moved:   # what was matched at the old address is not this panel's any more
+        for k in ("dashboard_url", "ha_device", "ha_name"):
+            d.pop(k, None)
+    errors = []
+    if now - ha_map["tried"] >= DISCOVER_RETRY and (
+            now - ha_map["at"] >= DISCOVER_EVERY or moved or ha_map["dirty"]
+            or any(d.get("host") not in ha_map["by_ip"] for d in devices if d.get("host"))):
+        try:
             await _ha_discover(session)
-        else:
-            for host in hosts & ha_map["by_ip"].keys():
-                v = ha_map["by_ip"][host]
-                if v.get("page"):
-                    url = await _ha_page(session, v["page"])
-                    if url is None:
-                        ha_map["at"] = float("-inf")   # the sensor was renamed or removed: walk again next poll
-                    else:
-                        v["url"] = url
-        fleet.ha_error = None
-    except Exception as e:
-        fleet.ha_error = f"Home Assistant: {e}"[:200]
-        return
+            ha_map.pop("walk_error", None)
+        except Exception as e:
+            ha_map["walk_error"] = f"Home Assistant: {e}"
+    else:
+        for host in {d.get("host") for d in devices if d.get("host") == d.get("ha_host")} & ha_map["by_ip"].keys():
+            v = ha_map["by_ip"][host]
+            if not v.get("page"):
+                continue
+            try:
+                url = await _ha_page(session, v["page"])
+            except Exception as e:
+                errors.append(f"Home Assistant: {v['page']}: {e}")
+                continue
+            if url is None:   # renamed or removed: no link until the next walk finds it
+                v["url"] = ""
+                ha_map["dirty"] = True
+            else:
+                v["url"] = url
+    if ha_map.get("walk_error"):   # shown until a walk succeeds, not only on the poll that tried
+        errors.insert(0, ha_map["walk_error"])
+    fleet.ha_error = "; ".join(errors)[:200] or None
     for d in fleet.devices.values():
-        v = ha_map["by_ip"].get(d.get("host") or "")
+        v = ha_map["by_ip"].get(d.get("host") or "") if d.get("host") == d.get("ha_host") else None
         if v:
             url = v.get("url") or ""
             d["dashboard_url"] = url if url.startswith("http") else None
@@ -449,7 +479,7 @@ async def enrich_from_ha(session):
 def view(d, leader):
     latest = fleet.latest.get("ks", {}).get("version")
     installed = d.get("version")
-    out = {k: v for k, v in d.items() if k not in ("misses",)}
+    out = {k: v for k, v in d.items() if k not in ("misses", "ha_host")}
     out["latest"] = latest
     out["version_status"] = version_status(installed, latest)
     out["fork"] = fork_suffix(installed)
