@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+
+- **A panel with no Home Assistant device no longer makes Panel Fleet walk every sensor every 5 minutes.** Panels such as projectors and Echos are looked for again only at the regular 30-minute walk. A newly found panel, or one that moved to another address, is still looked for within 5 minutes.
+
 ## 0.4.9
 
 - **Home Assistant is asked to walk every sensor every 30 minutes, not every minute.** Matching panels to their Home Assistant devices loops over every sensor, and each loop leaves Home Assistant holding the states it touched, which lengthened its garbage-collection pauses. Between walks only each panel's page sensor is read. A panel not matched yet, or one that moved to another address, is looked for again after 5 minutes; until then it shows no dashboard rather than another panel's. A page sensor that disappears drops its link. A panel matched to a different Home Assistant device than before (two panels swapping addresses) waits for a second walk to agree. A failed walk waits 5 minutes before the next try, and one page sensor that fails no longer holds up the others.

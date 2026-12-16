@@ -390,9 +390,9 @@ TEMPLATE = """
 # Home Assistant holding the states it touched (its template-state cache), so
 # it runs rarely; between walks only each panel's page sensor is read.
 DISCOVER_EVERY = 1800
-# A walk is never tried more often than this: a panel not matched yet (just
-# found, or moved to another address), a page sensor that went away, or a walk
-# that failed waits this long rather than walking at every poll.
+# A walk is never tried more often than this: a panel just found or moved to
+# another address, a page sensor that went away, or a walk that failed waits
+# this long rather than walking at every poll.
 DISCOVER_RETRY = 300
 # by_ip: the last walk's answer. at: when it succeeded. tried: when one was
 # last tried. dirty: a page sensor went away since.
@@ -484,8 +484,9 @@ async def _enrich(session):
     errors = []
     if now - ha_map["tried"] >= DISCOVER_RETRY and (
             now - ha_map["at"] >= DISCOVER_EVERY or moved or ha_map["dirty"]
-            or any(d.get("ha_verify_at", float("inf")) <= now for d in devices)
-            or any(d.get("host") not in ha_map["by_ip"] for d in devices if d.get("host"))):
+            or any(d.get("ha_verify_at", float("inf")) <= now for d in devices)):
+        # A panel a walk found nothing for at its address (a projector, an
+        # Echo) waits for the regular walk, rather than walking every 5 minutes.
         try:
             await _ha_discover(session)
             ha_map.pop("walk_error", None)
