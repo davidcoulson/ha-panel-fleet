@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- **Home Assistant is asked to walk every sensor every 30 minutes, not every minute.** Matching panels to their Home Assistant devices loops over every sensor, and each loop leaves Home Assistant holding the states it touched, which lengthened its garbage-collection pauses. Between walks only each panel's page sensor is read. A panel not matched yet, or one that moved to another address, is looked for again after 5 minutes; until then it shows no dashboard rather than another panel's. A page sensor that disappears drops its link. A panel matched to a different Home Assistant device than before (two panels swapping addresses) waits for a second walk to agree. A failed walk waits 5 minutes before the next try, and one page sensor that fails no longer holds up the others.
+
 ## 0.4.8
 
 Fixes from a review of the whole add-on.
