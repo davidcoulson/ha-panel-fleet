@@ -393,3 +393,17 @@ async def test_a_move_clears_the_link_at_once_and_away_and_back_rematches(app, c
     clock[0] += app.DISCOVER_RETRY
     await app.enrich_from_ha(s)
     assert s.templates == 2 and _dash(app, "ks:a") is None   # another device: held back
+
+
+async def test_a_panel_with_no_ha_device_waits_for_the_regular_walk(app, clock):
+    s = _Session()
+    app.fleet.devices["ks:c"] = {"id": "c", "host": "10.0.0.8"}   # a projector: nothing in HA
+    await app.enrich_from_ha(s)
+    for _ in range(3):
+        clock[0] += app.DISCOVER_RETRY
+        await app.enrich_from_ha(s)
+    assert s.templates == 2   # the first walk and the first matches' recheck only
+    app.fleet.upsert("d", host="10.0.0.11")   # a new panel still walks soon
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    assert s.templates == 3
