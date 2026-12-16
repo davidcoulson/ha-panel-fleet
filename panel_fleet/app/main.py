@@ -138,8 +138,12 @@ class Fleet:
                 self.on_new(d)
         if fields.get("host") and fields["host"] != d.get("host"):
             d["host_rev"] = d.get("host_rev", 0) + 1   # a walk running meanwhile does not match it
-            d.pop("ha_candidate", None)   # nor does a match held back at the old address
-            d.pop("ha_candidate_at", None)
+            if "ha_seen" not in d and d.get("ha_device"):   # saved by 0.4.8
+                d["ha_seen"] = d["ha_device"]
+            # The old address's match, and one held back there, are not this
+            # panel's any more; the next walk matches it again.
+            for k in ("ha_host", "ha_candidate", "ha_candidate_at", "dashboard_url", "ha_device", "ha_name"):
+                d.pop(k, None)
         for k, v in fields.items():
             if v not in (None, ""):
                 d[k] = v

@@ -373,3 +373,18 @@ async def test_a_restart_soon_after_a_first_match_keeps_its_recheck(app, clock, 
         clock[0] += app.DISCOVER_RETRY
         await app.enrich_from_ha(s)
     assert app.fleet.devices["ks:a"]["ha_name"] == "Kitchen"
+
+
+async def test_a_move_clears_the_link_at_once_and_away_and_back_rematches(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    app.fleet.upsert("a", host="10.0.0.9")
+    assert _dash(app, "ks:a") is None and "ha_device" not in app.fleet.devices["ks:a"]
+    app.fleet.upsert("a", host="10.0.0.5")
+    s.by_ip["10.0.0.5"] = _entry("sensor.lounge_current_page", "http://ha/lounge0", "dev9", "Lounge")
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    assert s.templates == 1 and _dash(app, "ks:a") is None   # too soon to walk; nothing shown meanwhile
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert s.templates == 2 and _dash(app, "ks:a") is None   # another device: held back
