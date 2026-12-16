@@ -234,3 +234,34 @@ async def test_a_move_during_page_reads_clears_the_old_link(app, clock):
     app.fleet.devices["ks:a"]["host"] = "10.0.0.9"
     await task
     assert _dash(app, "ks:a") is None and "ha_device" not in app.fleet.devices["ks:a"]
+
+
+async def test_another_device_at_the_same_address_waits_for_a_second_walk(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    s.by_ip["10.0.0.5"] = _entry("sensor.lounge_current_page", "http://ha/lounge0", "dev9", "Lounge")
+    clock[0] += app.DISCOVER_EVERY
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None and "ha_name" not in app.fleet.devices["ks:a"]
+    clock[0] += 60
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None and "sensor.lounge_current_page" not in s.reads
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert app.fleet.devices["ks:a"]["ha_name"] == "Lounge"
+
+
+async def test_a_move_then_an_empty_walk_then_another_device_waits(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    app.fleet.devices["ks:a"]["host"] = "10.0.0.7"
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)   # nothing at .7 yet
+    assert _dash(app, "ks:a") is None
+    s.by_ip["10.0.0.7"] = _entry("sensor.lounge_current_page", "http://ha/lounge0", "dev9", "Lounge")
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") == "http://ha/lounge0"

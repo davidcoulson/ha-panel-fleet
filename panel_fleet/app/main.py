@@ -415,6 +415,7 @@ async def _ha_discover(session):
         # only when the next walk says the same.
         if dev and d.get("ha_seen") not in (None, dev) and d.get("ha_candidate") != dev:
             d["ha_candidate"] = dev
+            d.pop("ha_host", None)   # unmatched meanwhile: no page read, no link
             ha_map["dirty"] = True
             continue
         d.pop("ha_candidate", None)
