@@ -327,3 +327,16 @@ async def test_a_restart_right_after_a_held_back_match_does_not_confirm_it(app, 
     clock[0] += 10   # restarted: walks at once, Home Assistant still stale
     await app.enrich_from_ha(s)
     assert _dash(app, "ks:a") is None and _dash(app, "ks:b") is None
+
+
+async def test_a_move_between_the_two_looks_starts_confirmation_again(app, clock):
+    s = _Session()
+    await app.enrich_from_ha(s)
+    app.fleet.upsert("a", host="10.0.0.6")
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)   # held back: the office's device at .6
+    app.fleet.upsert("a", host="10.0.0.5")
+    app.fleet.upsert("a", host="10.0.0.6")
+    clock[0] += app.DISCOVER_RETRY
+    await app.enrich_from_ha(s)
+    assert _dash(app, "ks:a") is None
